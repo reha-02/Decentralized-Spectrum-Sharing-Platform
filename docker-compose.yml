@@ -1,0 +1,72 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: spectrum
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: spectrum
+    volumes:
+      - spectrum_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U spectrum -d spectrum"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: ./backend
+    restart: unless-stopped
+    environment:
+      APP_ENV: production
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
+      DATABASE_URL: postgresql+psycopg://spectrum:${POSTGRES_PASSWORD}@postgres:5432/spectrum
+      CONTRACT_ADDRESS_FILE: /shared/contract-address.json
+    volumes:
+      - contract_data:/shared:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_URL: /api
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  blockchain:
+    build:
+      context: ./blockchain
+    command: ["npx", "hardhat", "node", "--hostname", "0.0.0.0"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8545:8545"
+
+  keeper:
+    build:
+      context: ./blockchain
+    command: ["npm", "run", "keeper"]
+    restart: unless-stopped
+    environment:
+      HARDHAT_RPC_URL: http://blockchain:8545
+      CONTRACT_ADDRESS_FILE: /shared/contract-address.json
+    volumes:
+      - contract_data:/shared
+    depends_on:
+      - blockchain
+
+volumes:
+  spectrum_data:
+  contract_data:
